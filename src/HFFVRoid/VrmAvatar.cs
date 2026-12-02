@@ -32,6 +32,16 @@ namespace HFFVRoid
         private float standW, armFreeL = 1f, armFreeR = 1f, walkBlend, speed;
         private Vector3 lastHffHips;
 
+        // Fall outfit
+        private readonly HashSet<string> hiddenParts = new HashSet<string>();
+        private readonly Dictionary<Renderer, Mesh> originalMeshes = new Dictionary<Renderer, Mesh>();
+        private static readonly List<VrmAvatar> active = new List<VrmAvatar>();
+        private static float lastSceneLoad;
+        private Vector3 lastHipsForFall;
+
+        public VrmModel Model { get { return model; } }
+        public string Hash { get { return hash; } }
+
         // ------------------------------------------------------------------ entry point from the ApplyPreset patch
 
         public static void OnPresetApplied(RagdollCustomization c, RagdollPresetMetadata preset)
@@ -52,9 +62,12 @@ namespace HFFVRoid
 
         // ------------------------------------------------------------------ setup
 
+        private string outfitHash;
+
         private void Setup(RagdollCustomization c, VrmModel m, string h)
         {
             customization = c;
+            if (outfitHash != h) { hiddenParts.Clear(); outfitHash = h; } // another avatar: its own outfit
             if (instance == null || hash != h)
             {
                 Teardown();
@@ -158,6 +171,9 @@ namespace HFFVRoid
             retargeter.Apply();
             if (Plugin.CfgSpringBones.Value && model.Joints.Count > 0)
                 springs = new SpringBoneSystem(model, root, retargeter.Scale);
+            originalMeshes.Clear();
+            foreach (var label in hiddenParts) HideLabel(label);
+            if (hffHipsT != null) lastHipsForFall = hffHipsT.position;
             Plugin.Log.LogInfo("Attached VRM '" + model.Info.Title + "' to " + name + " (scale " + retargeter.Scale.ToString("0.000") + ").");
         }
 
@@ -334,6 +350,7 @@ namespace HFFVRoid
             springs = null;
             retargeter = null;
             anim = null;
+            RestoreMeshes();
             hash = null;
             model = null;
         }
@@ -356,6 +373,8 @@ namespace HFFVRoid
             retargeter.Apply();
             try { UpdateAnimation(Time.deltaTime); }
             catch (Exception e) { Plugin.Log.LogError("Animation layer failed, turning it off for this avatar: " + e); anim = null; animVersion = int.MinValue; }
+            try { if (!humanSearched) { humanSearched = true; human = GetComponentInParent<Human>(); } DetectClientFall(); }
+            catch (Exception e) { Plugin.Log.LogWarning("Fall detection: " + e.Message); }
             Vector3 hips = retargeter.VrmHips.position;
             if (springs != null)
             {
@@ -441,6 +460,108 @@ namespace HFFVRoid
             anim.Apply(dt, walkBlend, rate, animWeights);
         }
 
+        // ------------------------------------------------------------------ fall outfit
+
+        /// <summary>Called when this character fell out of the world (never at the end of a level).</summary>
+        public static void OnFellOut(Human human)
+        {
+            if (human == null || human.ragdoll == null) return;
+            var avatar = human.ragdoll.GetComponent<VrmAvatar>();
+            if (avatar != null) avatar.LoseNextPart(human.IsLocalPlayer);
+        }
+
+        /// <summary>Hides the next allowed outfit part. Returns false if there is nothing left to hide.</summary>
+        public bool LoseNextPart(bool announce)
+        {
+            if (model == null || instance == null || hash == null) return false;
+            var part = Outfit.Next(model, hash, hiddenParts);
+            if (part == null) return false;
+            hiddenParts.Add(part.Label);
+            HideLabel(part.Label);
+            if (announce && Plugin.CfgOutfitMessage.Value) Plugin.Toast("Lost: " + part.Label, false);
+            Plugin.Log.LogInfo("Fall outfit: hid '" + part.Label + "' on " + model.Info.Title + ".");
+            return true;
+        }
+
+        private void HideLabel(string label)
+        {
+            if (instance == null || model == null) return;
+            Outfit.Part any = null;
+            foreach (var p in Outfit.PartsOf(model)) if (p.Label == label) { any = p; break; }
+            if (any == null) return;
+            var renderers = instance.GetComponentsInChildren<Renderer>(true);
+            foreach (var slot in Outfit.SlotsOf(model, any))
+                foreach (var r in renderers)
+                {
+                    if (r.gameObject.name != slot.RendererName) continue;
+                    var smr = r as SkinnedMeshRenderer;
+                    var mf = smr == null ? r.GetComponent<MeshFilter>() : null;
+                    Mesh mesh = smr != null ? smr.sharedMesh : (mf != null ? mf.sharedMesh : null);
+                    if (mesh == null || slot.SubMesh >= mesh.subMeshCount) continue;
+                    if (!originalMeshes.ContainsKey(r))
+                    {
+                        // Edit a private copy so the shared model (and other characters) keep the full outfit.
+                        originalMeshes[r] = mesh;
+                        mesh = Instantiate(mesh);
+                        if (smr != null) smr.sharedMesh = mesh; else mf.sharedMesh = mesh;
+                    }
+                    mesh.SetTriangles(new int[0], slot.SubMesh);
+                }
+        }
+
+        private void RestoreMeshes()
+        {
+            foreach (var kv in originalMeshes)
+            {
+                if (kv.Key == null) continue;
+                var smr = kv.Key as SkinnedMeshRenderer;
+                Mesh copy;
+                if (smr != null) { copy = smr.sharedMesh; smr.sharedMesh = kv.Value; }
+                else
+                {
+                    var mf = kv.Key.GetComponent<MeshFilter>();
+                    copy = mf != null ? mf.sharedMesh : null;
+                    if (mf != null) mf.sharedMesh = kv.Value;
+                }
+                if (copy != null && copy != kv.Value) Destroy(copy);
+            }
+            originalMeshes.Clear();
+        }
+
+        /// <summary>Puts every hidden part back.</summary>
+        public void ResetOutfit()
+        {
+            hiddenParts.Clear();
+            RestoreMeshes();
+        }
+
+        /// <summary>A new level was loaded: everyone gets their full outfit back.</summary>
+        public static void OnSceneLoaded()
+        {
+            lastSceneLoad = Time.realtimeSinceStartup;
+            if (!Plugin.CfgOutfitResetPerLevel.Value) return;
+            foreach (var a in active) if (a != null) a.ResetOutfit();
+        }
+
+        /// <summary>
+        /// Clients in multiplayer never run the game's fall logic (the host does), so there a respawn is recognised
+        /// by the character jumping a long way in one frame while a level is being played.
+        /// </summary>
+        private void DetectClientFall()
+        {
+            if (hffHipsT == null) return;
+            Vector3 p = hffHipsT.position;
+            Vector3 last = lastHipsForFall;
+            lastHipsForFall = p;
+            if (!Multiplayer.NetGame.isClient || human == null) return;
+            if (Time.realtimeSinceStartup - lastSceneLoad < 5f) return;
+            var g = Game.instance;
+            if (g == null || g.passedLevel || g.state != GameState.PlayingLevel) return;
+            if ((p - last).magnitude > 8f && p.y > last.y) LoseNextPart(human.IsLocalPlayer);
+        }
+
+        private void Awake() { active.Add(this); }
+
         private void OnEnable()
         {
             if (instance != null) instance.SetActive(true);
@@ -453,6 +574,7 @@ namespace HFFVRoid
 
         private void OnDestroy()
         {
+            active.Remove(this);
             Teardown();
         }
     }

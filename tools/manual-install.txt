@@ -17,6 +17,8 @@ HOW TO USE
 - Or drop .vrm files into  BepInEx\VRoid\Import  and open Customize Character.
 - Optional: IMPORT ANIMATIONS adds a Mixamo idle and walk (download as FBX Binary, walk with
   "In Place" ticked). Visual only: physics, grabbing and controls are unchanged.
+- Optional: FALL OUTFIT picks which outfit parts disappear, one per fall out of the world
+  (not at the end of a level). Nothing ticked = nothing happens. Restored each new level.
 - Imported avatars appear in LOAD PRESET with a thumbnail. Select one and press LOAD.
 - Delete an avatar like any other preset (LOAD PRESET > DELETE).
 

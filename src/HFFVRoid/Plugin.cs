@@ -13,7 +13,7 @@ namespace HFFVRoid
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.hffvroid.vrmimport";
-        public const string Version = "1.3.0";
+        public const string Version = "1.4.0";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -29,6 +29,7 @@ namespace HFFVRoid
         internal static ConfigEntry<bool> CfgDeleteUnusedFiles;
         internal static ConfigEntry<string> CfgOnlineLook;
         internal static ConfigEntry<bool> CfgAnimEnabled;
+        internal static ConfigEntry<bool> CfgOutfitMessage, CfgOutfitResetPerLevel, CfgOutfitDrowning;
         internal static ConfigEntry<float> CfgAnimStrength, CfgAnimArms, CfgAnimLegs, CfgAnimSpine, CfgAnimHead, CfgAnimWalkSpeed;
 
         private readonly FileDialog dialog = new FileDialog();
@@ -85,11 +86,19 @@ namespace HFFVRoid
             CfgAnimWalkSpeed = Config.Bind("Animation", "WalkClipSpeed", 1.6f,
                 "Walking speed (m/s) at which the walk animation plays at normal speed.");
 
+            CfgOutfitMessage = Config.Bind("FallOutfit", "ShowMessage", true, "Show which part was lost after a fall (your own character).");
+            CfgOutfitResetPerLevel = Config.Bind("FallOutfit", "RestoreEachLevel", true, "Give everyone their full outfit back when a level loads.");
+            CfgOutfitDrowning = Config.Bind("FallOutfit", "CountDrowning", false, "Also lose a part when drowning.");
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>
+            {
+                try { VrmAvatar.OnSceneLoaded(); } catch (Exception e) { Log.LogWarning("Outfit reset failed: " + e.Message); }
+            };
+
             // Patch each hook separately so one missing game method (after a game update) doesn't disable the rest.
             var harmony = new Harmony(Guid);
             foreach (var patch in new[] { typeof(Patch_ApplyPreset), typeof(Patch_RootMenuFocus), typeof(Patch_DeletePreset),
                          typeof(Patch_PresetMenuFocus), typeof(Patch_PresetMenuButtons), typeof(Patch_PresetItemBind),
-                         typeof(Patch_SelectSkinPreset) })
+                         typeof(Patch_SelectSkinPreset), typeof(Patch_GameFall) })
             {
                 try { harmony.CreateClassProcessor(patch).Patch(); }
                 catch (Exception e) { Log.LogError("Could not apply " + patch.Name + " - this game version may not be supported: " + e.Message); }
@@ -212,6 +221,7 @@ namespace HFFVRoid
 
         private void OnGUI()
         {
+            try { Outfit.DrawGUI(); } catch (Exception e) { Log.LogError("Fall outfit menu: " + e); }
             if (string.IsNullOrEmpty(toastText) || Time.realtimeSinceStartup > toastUntil) return;
             if (toastStyle == null)
             {
@@ -302,6 +312,27 @@ namespace HFFVRoid
         {
             try { OnlineLook.ApplyTo(preset); }
             catch (Exception e) { Plugin.Log.LogError("Online look apply failed: " + e); }
+        }
+    }
+
+    // Falling out of the world. Runs on the host / in single player (clients detect respawns themselves).
+    // The end of a level is also a "fall" in the game; that case is recognised with the game's own condition.
+    [HarmonyPatch(typeof(Game), "Fall")]
+    internal static class Patch_GameFall
+    {
+        private static void Prefix(Game __instance, HumanBase humanBase, bool drown)
+        {
+            try
+            {
+                if (ReplayRecorder.isPlaying || Multiplayer.NetGame.isClient) return;
+                var g = __instance;
+                bool levelEnd = g.passedLevel && ((g.currentLevelNumber >= 0 && g.levels != null && g.currentLevelNumber < g.levels.Length) ||
+                                                  g.workshopLevel != null || g.currentLevelType == WorkshopItemSource.EditorPick);
+                if (levelEnd) return;
+                if (drown && !Plugin.CfgOutfitDrowning.Value) return;
+                VrmAvatar.OnFellOut(humanBase as Human);
+            }
+            catch (Exception e) { Plugin.Log.LogError("Fall outfit failed: " + e); }
         }
     }
 }

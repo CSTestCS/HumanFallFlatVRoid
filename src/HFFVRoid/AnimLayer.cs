@@ -90,7 +90,12 @@ namespace HFFVRoid
         {
             foreach (var b in RequiredClipBones)
                 if (clip.Find(b) == null)
-                    throw new Exception("The animation is missing the bone '" + b + "' (it must be a Mixamo humanoid animation).");
+                {
+                    var sample = new List<string>();
+                    foreach (var bone in clip.Bones) { if (sample.Count >= 8) break; sample.Add(bone.Name); }
+                    throw new Exception("Couldn't find a '" + b + "' bone in this animation. Supported rigs: Mixamo, VRoid and " +
+                                        "standard humanoid bone names. First bones in the file: " + string.Join(", ", sample.ToArray()) + ".");
+                }
         }
 
         /// <summary>Binds a clip to a VRM. Uses the model's template, which always stands in its rest pose.</summary>

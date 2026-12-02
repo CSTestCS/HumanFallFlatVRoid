@@ -17,6 +17,8 @@ namespace HFFVRoid
         public const string Label = "IMPORT VRM";
         public const string AnimButtonName = "HFFVRoid_ImportAnimButton";
         public const string AnimLabel = "IMPORT ANIMATIONS";
+        public const string OutfitButtonName = "HFFVRoid_FallOutfitButton";
+        public const string OutfitLabel = "FALL OUTFIT";
 
         private static CustomizationRootMenu activeMenu;
 
@@ -36,7 +38,8 @@ namespace HFFVRoid
             }
 
             var importVrm = CloneButton(load, ButtonName, Label, OnImportClicked);
-            CloneButton(importVrm.GetComponent<Button>(), AnimButtonName, AnimLabel, OnAnimClicked);
+            var importAnim = CloneButton(importVrm.GetComponent<Button>(), AnimButtonName, AnimLabel, OnAnimClicked);
+            CloneButton(importAnim.GetComponent<Button>(), OutfitButtonName, OutfitLabel, OnOutfitClicked);
             if (menu.menuButtons != null) menu.menuButtons.RebuildLinks();
             Plugin.Log.LogInfo("Added IMPORT VRM button to the Customize Character menu.");
         }
@@ -111,6 +114,12 @@ namespace HFFVRoid
                 if (txt != null && txt.text != null && txt.text.Trim().ToUpperInvariant().StartsWith(labelStart)) return b;
             }
             return null;
+        }
+
+        private static void OnOutfitClicked()
+        {
+            if (!MenuSystem.CanInvoke || Outfit.IsOpen) return;
+            Outfit.OpenMenu();
         }
 
         private static void OnAnimClicked()

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace HFFVRoid
@@ -30,10 +31,110 @@ namespace HFFVRoid
         public readonly List<Bone> Bones = new List<Bone>();
         public float Length { get { return FrameCount > 1 ? (FrameCount - 1) / FrameRate : 0f; } }
 
+        private Dictionary<string, Bone> canonical;
+
+        /// <summary>
+        /// Finds a bone by its Mixamo-style name ("Hips", "LeftArm", "LeftHandIndex1", ...). Rigs using VRoid
+        /// names (J_Bip_L_UpperArm), VRM / Unity humanoid names (LeftUpperArm) or common variants (UpperArm_L,
+        /// Thigh.R) are recognised too.
+        /// </summary>
         public Bone Find(string name)
         {
-            foreach (var b in Bones) if (b.Name == name) return b;
-            return null;
+            if (canonical == null)
+            {
+                canonical = new Dictionary<string, Bone>();
+                foreach (var b in Bones)
+                {
+                    string c = Canonical(b.Name);
+                    if (c != null && !canonical.ContainsKey(c)) canonical[c] = b;
+                }
+            }
+            Bone r;
+            return canonical.TryGetValue(name, out r) ? r : null;
+        }
+
+        private static readonly HashSet<string> MixamoNames = new HashSet<string>(new[]
+        {
+            "Hips", "Spine", "Spine1", "Spine2", "Neck", "Head",
+            "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder", "RightArm", "RightForeArm", "RightHand",
+            "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase",
+        });
+
+        // Body part (lower case, no separators, no side) -> Mixamo part name
+        private static readonly Dictionary<string, string> Parts = new Dictionary<string, string>
+        {
+            { "hips", "Hips" }, { "hip", "Hips" }, { "pelvis", "Hips" },
+            { "spine", "Spine" }, { "chest", "Spine1" }, { "spine1", "Spine1" }, { "upperchest", "Spine2" }, { "spine2", "Spine2" },
+            { "neck", "Neck" }, { "head", "Head" },
+            { "shoulder", "Shoulder" }, { "clavicle", "Shoulder" },
+            { "upperarm", "Arm" }, { "arm", "Arm" }, { "lowerarm", "ForeArm" }, { "forearm", "ForeArm" }, { "hand", "Hand" },
+            { "upperleg", "UpLeg" }, { "upleg", "UpLeg" }, { "thigh", "UpLeg" },
+            { "lowerleg", "Leg" }, { "leg", "Leg" }, { "calf", "Leg" }, { "shin", "Leg" },
+            { "foot", "Foot" }, { "toes", "ToeBase" }, { "toe", "ToeBase" }, { "toebase", "ToeBase" },
+        };
+
+        private static readonly string[] FingerWords = { "thumb", "index", "middle", "ring", "little", "pinky" };
+
+        /// <summary>Mixamo-style name for a bone name in any of the supported conventions, or null.</summary>
+        public static string Canonical(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            if (MixamoNames.Contains(name)) return name;
+            if (Regex.IsMatch(name, "^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)[1-3]$")) return name; // Mixamo fingers
+            string n = name;
+            if (n.StartsWith("mixamorig", StringComparison.OrdinalIgnoreCase))
+            {
+                int k = 9;
+                while (k < n.Length && (char.IsDigit(n[k]) || n[k] == '_' || n[k] == ':')) k++;
+                n = n.Substring(k);
+                if (MixamoNames.Contains(n)) return n;
+                if (n.StartsWith("LeftHand") || n.StartsWith("RightHand")) return n; // fingers
+            }
+            if (n.StartsWith("J_Bip_", StringComparison.OrdinalIgnoreCase) && n.Length > 8) // VRoid: J_Bip_L_UpperArm
+            {
+                char sideC = char.ToUpperInvariant(n[6]);
+                string rest = n.Substring(8);
+                n = (sideC == 'L' ? "Left" : sideC == 'R' ? "Right" : "") + rest;
+            }
+
+            // Side detection on the original spelling (separators matter for single-letter sides).
+            string side = "";
+            string body = n;
+            string lower = n.ToLowerInvariant();
+            if (lower.StartsWith("left")) { side = "Left"; body = n.Substring(4); }
+            else if (lower.StartsWith("right")) { side = "Right"; body = n.Substring(5); }
+            else if (lower.EndsWith("left")) { side = "Left"; body = n.Substring(0, n.Length - 4); }
+            else if (lower.EndsWith("right")) { side = "Right"; body = n.Substring(0, n.Length - 5); }
+            else if (n.Length > 2 && (lower.StartsWith("l_") || lower.StartsWith("l.") || lower.StartsWith("l "))) { side = "Left"; body = n.Substring(2); }
+            else if (n.Length > 2 && (lower.StartsWith("r_") || lower.StartsWith("r.") || lower.StartsWith("r "))) { side = "Right"; body = n.Substring(2); }
+            else if (n.Length > 2 && (lower.EndsWith("_l") || lower.EndsWith(".l") || lower.EndsWith(" l"))) { side = "Left"; body = n.Substring(0, n.Length - 2); }
+            else if (n.Length > 2 && (lower.EndsWith("_r") || lower.EndsWith(".r") || lower.EndsWith(" r"))) { side = "Right"; body = n.Substring(0, n.Length - 2); }
+
+            var sb = new System.Text.StringBuilder();
+            foreach (char ch in body) if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
+            string key = sb.ToString();
+            if (key.StartsWith("bip")) key = key.Substring(3); // "Bip01 L Thigh" style
+            if (key.StartsWith("01")) key = key.Substring(2);
+
+            foreach (var f in FingerWords)
+            {
+                if (!key.StartsWith(f) || side == "") continue;
+                string tail = key.Substring(f.Length);
+                int num;
+                if (tail == "metacarpal" || tail == "proximal" || tail == "1") num = 1;
+                else if (tail == "intermediate" || tail == "2") num = 2;
+                else if (tail == "distal" || tail == "3") num = 3;
+                else return null;
+                string fn = f == "little" ? "Pinky" : char.ToUpperInvariant(f[0]) + f.Substring(1);
+                return side + "Hand" + fn + num;
+            }
+
+            string part;
+            if (!Parts.TryGetValue(key, out part)) return null;
+            bool sided = part == "Shoulder" || part == "Arm" || part == "ForeArm" || part == "Hand" ||
+                         part == "UpLeg" || part == "Leg" || part == "Foot" || part == "ToeBase";
+            if (sided != (side != "")) return null;
+            return side + part;
         }
     }
 

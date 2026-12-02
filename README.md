@@ -50,7 +50,8 @@ controls, grabbing and ragdolling work exactly as before, and other players aren
 
 1. On [mixamo.com](https://www.mixamo.com) (free Adobe account), pick an idle (e.g. *Breathing Idle*) and a walk
    (e.g. *Walking*). For the walk, tick **In Place**. Download each with **Format: FBX Binary (.fbx)**; "With Skin"
-   or "Without Skin" both work.
+   or "Without Skin" both work. Animations on Mixamo's own characters and on your uploaded VRoid character both work
+   (VRoid `J_Bip_…`, Mixamo `mixamorig:…` and standard humanoid bone names are recognised).
 2. In *Customize Character* press **IMPORT ANIMATIONS** and choose the idle file, then the walk file (Cancel skips one).
    Or drop the `.fbx` files into `BepInEx/VRoid/Import/` (a name containing "walk" or "run" becomes the walk).
 3. They apply to all your VRM avatars, in levels, for you and for other players whose VRM you have.
@@ -64,6 +65,26 @@ How it blends:
 - **When it switches off:** an arm that's reaching or grabbing (mouse button held) returns to pure physics at once.
   Jumping, falling, climbing, sliding or being knocked out fade the whole layer out. On the Customize screen the
   avatar stays in its T-pose.
+
+## Fall outfit (optional)
+Every time you fall out of the world, one piece of your VRM's outfit disappears. Falling into the end-of-level void
+doesn't count.
+
+1. Wear your VRM, then press **FALL OUTFIT** in *Customize Character*.
+2. Tick the parts that are allowed to fall off: the avatar's material slots, e.g. *Tops*, *Bottoms*, *Shoes*,
+   *Accessory*. Use **Try a fall** to preview, **Restore** to undo the preview, then **Save**.
+3. In a level, each fall out of the world hides the next ticked part. The order is a fixed shuffle per avatar.
+   - **Nothing ticked, or everything ticked already gone:** nothing happens.
+   - **New level:** everything comes back (setting `RestoreEachLevel`).
+   - **Drowning:** doesn't count unless you turn on `CountDrowning`.
+
+The selection is saved per avatar in `BepInEx/VRoid/Models/<id>.outfit.txt`. It's visual only.
+
+In multiplayer:
+- **Hosting or single player:** uses the game's own fall event, so it's exact.
+- **Joined someone else's game:** that event only runs on the host, so the mod detects the respawn teleport instead.
+  Restarting from a checkpoint may count as a fall there.
+- **Who sees it:** only players with the mod and the same VRM. Everyone else sees your online look as usual.
 
 ## Multiplayer
 The mod is multiplayer-safe: it sends no extra network data and doesn't change physics. The game only shares your saved
@@ -97,6 +118,7 @@ After the first launch, edit `BepInEx/config/com.hffvroid.vrmimport.cfg`:
 | `Animation.Strength` | `1` | Overall strength of the animation layer (0..1). |
 | `Animation.ArmWeight` / `LegWeight` / `SpineWeight` / `HeadWeight` | `0.6` / `0.35` / `0.5` / `0.5` | How much each body part follows the animation instead of the physics pose. |
 | `Animation.WalkClipSpeed` | `1.6` | Speed (m/s) at which the walk plays at normal rate. |
+| `FallOutfit.ShowMessage` / `RestoreEachLevel` / `CountDrowning` | `true` / `true` / `false` | Fall outfit options. |
 | `DeleteUnusedFiles` | `true` | Deleting a VRM preset also deletes its stored `.vrm` copy when unused. |
 
 ## How it works

@@ -222,6 +222,19 @@ namespace HFFVRoid
 
         static int Main(string[] args)
         {
+            // Bone-name conventions understood by the animation importer
+            var names = new[,] {
+                { "Hips", "Hips" }, { "J_Bip_C_Hips", "Hips" }, { "J_Bip_C_Chest", "Spine1" }, { "J_Bip_C_UpperChest", "Spine2" },
+                { "J_Bip_L_UpperArm", "LeftArm" }, { "J_Bip_R_LowerLeg", "RightLeg" }, { "J_Bip_L_Little2", "LeftHandPinky2" },
+                { "J_Bip_R_Thumb1", "RightHandThumb1" }, { "J_Bip_L_ToeBase", "LeftToeBase" }, { "LeftUpperArm", "LeftArm" },
+                { "leftThumbDistal", "LeftHandThumb3" }, { "UpperArm_L", "LeftArm" }, { "Thigh.R", "RightUpLeg" },
+                { "LeftHandIndex1", "LeftHandIndex1" }, { "Root", null }, { "J_Sec_Hair1_01", null }, { "Leg", null }, { "J_Adj_L_FaceEye", null } };
+            for (int i = 0; i < names.GetLength(0); i++)
+            {
+                string got = FbxClip.Canonical(names[i, 0]);
+                if (got != names[i, 1]) Check(false, "bone name " + names[i, 0] + " -> " + (got ?? "null") + " (expected " + (names[i, 1] ?? "null") + ")");
+            }
+
             var fbx = new List<string>();
             var vrms = new List<string>();
             foreach (var a in args) (a.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase) ? fbx : vrms).Add(a);
