@@ -13,7 +13,7 @@ namespace HFFVRoid
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.hffvroid.vrmimport";
-        public const string Version = "1.5.0";
+        public const string Version = "1.5.1";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -106,7 +106,8 @@ namespace HFFVRoid
             var harmony = new Harmony(Guid);
             foreach (var patch in new[] { typeof(Patch_ApplyPreset), typeof(Patch_RootMenuFocus), typeof(Patch_DeletePreset),
                          typeof(Patch_PresetMenuFocus), typeof(Patch_PresetMenuButtons), typeof(Patch_PresetItemBind),
-                         typeof(Patch_SelectSkinPreset), typeof(Patch_GameFall) })
+                         typeof(Patch_SelectSkinPreset), typeof(Patch_GameFall), typeof(Patch_MenuSystemUpdate),
+                         typeof(Patch_EventSystemUpdate) })
             {
                 try { harmony.CreateClassProcessor(patch).Patch(); }
                 catch (Exception e) { Log.LogError("Could not apply " + patch.Name + " - this game version may not be supported: " + e.Message); }
@@ -342,5 +343,19 @@ namespace HFFVRoid
             }
             catch (Exception e) { Plugin.Log.LogError("Fall outfit failed: " + e); }
         }
+    }
+
+    // While the FALL OUTFIT window is open, the game's menus must not react to Escape / controller back or to clicks
+    // underneath the window. Skipping these updates pauses that input without changing any menu state.
+    [HarmonyPatch(typeof(MenuSystem), "Update")]
+    internal static class Patch_MenuSystemUpdate
+    {
+        private static bool Prefix() { return !Outfit.IsOpen; }
+    }
+
+    [HarmonyPatch(typeof(UnityEngine.EventSystems.EventSystem), "Update")]
+    internal static class Patch_EventSystemUpdate
+    {
+        private static bool Prefix() { return !Outfit.IsOpen; }
     }
 }

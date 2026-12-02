@@ -9,7 +9,7 @@ namespace HFFVRoid
 {
     /// <summary>
     /// "Fall outfit": every time a VRM-wearing character falls out of the world (not at the end of a level), one
-    /// outfit part the player allowed is hidden. Parts are the VRM's meshes / material slots. The allowed list is
+    /// outfit part the player allowed (picked at random) is hidden. Parts are the VRM's meshes / material slots. The allowed list is
     /// stored per avatar in BepInEx/VRoid/Models/&lt;sha1&gt;.outfit.txt. With nothing allowed, or everything allowed
     /// already hidden, nothing happens. Hidden parts come back when a new level loads.
     /// </summary>
@@ -120,30 +120,17 @@ namespace HFFVRoid
             catch (Exception e) { Plugin.Log.LogWarning("Could not save outfit settings: " + e.Message); }
         }
 
-        /// <summary>
-        /// The next part to hide, or null if none is left. Order is a fixed shuffle per avatar so every player who has
-        /// the same VRM sees the same parts disappear.
-        /// </summary>
+        private static readonly System.Random rng = new System.Random();
+
+        /// <summary>A random allowed part that is still visible, or null if none is left.</summary>
         public static Part Next(VrmModel model, string hash, ICollection<string> hiddenLabels)
         {
             var allowed = Allowed(hash);
             if (allowed.Count == 0) return null;
-            Part best = null;
-            uint bestKey = uint.MaxValue;
+            var candidates = new List<Part>();
             foreach (var p in PartsOf(model))
-            {
-                if (!allowed.Contains(p.Label) || hiddenLabels.Contains(p.Label)) continue;
-                uint k = Fnv(hash + "|" + p.Label);
-                if (best == null || k < bestKey) { best = p; bestKey = k; }
-            }
-            return best;
-        }
-
-        private static uint Fnv(string s)
-        {
-            uint h = 2166136261;
-            foreach (char c in s) { h ^= c; h *= 16777619; }
-            return h;
+                if (allowed.Contains(p.Label) && !hiddenLabels.Contains(p.Label)) candidates.Add(p);
+            return candidates.Count == 0 ? null : candidates[rng.Next(candidates.Count)];
         }
 
         // ------------------------------------------------------------------ menu (IMGUI window)
@@ -153,8 +140,6 @@ namespace HFFVRoid
         private static List<Part> menuParts;
         private static HashSet<string> menuAllowed;
         private static Vector2 scroll;
-        private static EventSystem pausedEvents;
-        private static bool pausedMenu;
 
         public static bool IsOpen { get { return open; } }
 
@@ -172,10 +157,8 @@ namespace HFFVRoid
             menuAllowed = new HashSet<string>(Allowed(avatar.Hash));
             scroll = Vector2.zero;
             open = true;
-            // Keep the game's menu from reacting underneath the window.
-            if (MenuSystem.instance != null && MenuSystem.instance.enabled) { MenuSystem.instance.enabled = false; pausedMenu = true; }
-            pausedEvents = EventSystem.current;
-            if (pausedEvents != null) pausedEvents.enabled = false;
+            // While open, the game's menu input is paused by Patch_MenuSystemUpdate / Patch_EventSystemUpdate
+            // (never by disabling MenuSystem: re-enabling it closes every menu).
         }
 
         private static void Close(bool save)
@@ -184,10 +167,6 @@ namespace HFFVRoid
             if (target != null) target.ResetOutfit();
             open = false;
             target = null;
-            if (pausedEvents != null) pausedEvents.enabled = true;
-            pausedEvents = null;
-            if (pausedMenu && MenuSystem.instance != null) MenuSystem.instance.enabled = true;
-            pausedMenu = false;
             if (save) Plugin.Toast(menuAllowed.Count == 0
                 ? "No parts selected: falling won't change your outfit."
                 : menuAllowed.Count + " part(s) can now fall off when you fall out of the world.", false);
@@ -216,7 +195,7 @@ namespace HFFVRoid
             GUI.Box(rect, "");
             GUILayout.BeginArea(new Rect(rect.x + 20, rect.y + 16, rect.width - 40, rect.height - 32));
             GUILayout.Label("FALL OUTFIT - " + target.Model.Info.Title, title);
-            GUILayout.Label("Each time you fall out of the world, one checked part disappears (falling into the end-of-level " +
+            GUILayout.Label("Each time you fall out of the world, a random checked part disappears (falling into the end-of-level " +
                             "void doesn't count). Nothing happens when no part is checked or every checked part is gone. " +
                             "Your outfit is restored when a new level loads.", label);
             GUILayout.Space(8);

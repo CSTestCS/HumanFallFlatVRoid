@@ -72,9 +72,9 @@ doesn't count.
 
 1. Wear your VRM, then press **FALL OUTFIT** in *Customize Character*.
 2. Tick the parts that are allowed to fall off: the avatar's material slots, e.g. *Tops*, *Bottoms*, *Shoes*,
-   *Accessory*. Use **Try a fall** to preview, **Restore** to undo the preview, then **Save**.
-3. In a level, each fall out of the world hides the next ticked part (one per fall, even if the game reports the same
-   fall several times). The order is a fixed shuffle per avatar.
+   *Accessory*. Use **Try a fall** to preview (it picks at random too), **Restore** to undo the preview, then **Save**.
+3. In a level, each fall out of the world hides one ticked part, picked at random from those still showing (one per
+   fall, even if the game reports the same fall several times).
    - **Nothing ticked, or everything ticked already gone:** nothing happens.
    - **New level:** everything comes back (setting `RestoreEachLevel`).
    - **Drowning:** doesn't count unless you turn on `CountDrowning`.
