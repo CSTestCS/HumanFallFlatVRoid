@@ -113,6 +113,107 @@ namespace HFFVRoid
             Compare("fallen");
         }
 
+        /// <summary>
+        /// Loads a Mixamo FBX, checks its rest pose is a T-pose, binds it to a VRM and checks that, with full weight,
+        /// the VRM's limbs point the same way (relative to the hips) as the Mixamo skeleton's, over the whole clip.
+        /// </summary>
+        static void AnimTest(string fbxFile, string vrmFile)
+        {
+            Console.WriteLine("== anim: " + Path.GetFileName(fbxFile) + " on " + Path.GetFileName(vrmFile));
+            var clip = FbxReader.Load(File.ReadAllBytes(fbxFile), Path.GetFileName(fbxFile));
+            Console.WriteLine("  bones=" + clip.Bones.Count + " frames=" + clip.FrameCount + " fps=" + clip.FrameRate + " length=" + clip.Length.ToString("0.00") + "s");
+            AnimBinding.Validate(clip);
+            Func<string, FbxClip.Bone> B = clip.Find;
+            var la = B("LeftArm").RestPos; var lh = B("LeftHand").RestPos; var hips = B("Hips").RestPos; var head = B("Head").RestPos;
+            float armTilt = AngleBetween(lh - la, new Vector3(lh.x - la.x, 0, lh.z - la.z));
+            Console.WriteLine("  rest: left arm tilt from horizontal " + armTilt.ToString("0.0") + " deg, left hand x=" + lh.x.ToString("0.00"));
+            Check(head.y > hips.y, "rest upright");
+            Check(armTilt < 15f, "rest pose is a T-pose");
+            float maxDiff = 0; string diffName = "";
+            foreach (var bn in clip.Bones) { float a = Quaternion.Angle(bn.RestWorld, bn.LclRestWorld); if (a > maxDiff) { maxDiff = a; diffName = bn.Name; } }
+            Console.WriteLine("  bind pose vs default transforms: max " + maxDiff.ToString("0.0") + " deg (" + diffName + ")");
+
+            var model = VrmLoader.Load(File.ReadAllBytes(vrmFile), "vrm");
+            var binding = AnimBinding.Create(clip, model);
+            Check(binding.Entries.Length >= 15, "most bones bound (" + binding.Entries.Length + ")");
+            var inst = model.Template.transform; // test on the template itself
+            var physics = new HashSet<string>();
+            var layer = new AnimLayer(binding, null, model, inst, physics);
+            var weights = new float[(int)AnimRegion.Count];
+            for (int i = 0; i < weights.Length; i++) weights[i] = 1f;
+            Func<string, Transform> V = n => VrmModel.Resolve(inst, model.HumanBones[n]);
+            // Mixamo -> VRM facing alignment for comparing directions
+            Func<Vector3, Vector3, Vector3, Vector3, Quaternion> Frame = (hp, hd, l, r) =>
+            {
+                var up = (hd - hp).normalized; var rt = (r - l).normalized;
+                return Quaternion.LookRotation(Vector3.Cross(rt, up), up);
+            };
+            string[,] limbs = { { "LeftArm", "LeftForeArm", "leftUpperArm", "leftLowerArm" }, { "RightForeArm", "RightHand", "rightLowerArm", "rightHand" },
+                                { "LeftUpLeg", "LeftLeg", "leftUpperLeg", "leftLowerLeg" }, { "RightLeg", "RightFoot", "rightLowerLeg", "rightFoot" },
+                                { "Spine", "Neck", "spine", "neck" } };
+            float worst = 0; string worstName = "";
+            // Facing alignment between the two rest poses (measured once, before the VRM is animated).
+            var mFrame = Frame(B("Hips").RestPos, B("Head").RestPos, B("LeftArm").RestPos, B("RightArm").RestPos);
+            var vFrame = Frame(V("hips").position, V("head").position, V("leftUpperArm").position, V("rightUpperArm").position);
+            int steps = Math.Min(12, clip.FrameCount);
+            for (int s = 0; s < steps; s++)
+            {
+                float t = clip.Length * s / steps;
+                layer.Apply(s == 0 ? 0f : clip.Length / steps, 0f, 1f, weights);
+                int f = (int)Math.Round(t * clip.FrameRate);
+                // Mixamo world positions at frame f via forward kinematics from rest offsets
+                var pos = new Vector3[clip.Bones.Count];
+                for (int i = 0; i < clip.Bones.Count; i++)
+                {
+                    var b = clip.Bones[i];
+                    if (b.Parent < 0) { pos[i] = b.RestPos; continue; }
+                    var p = clip.Bones[b.Parent];
+                    pos[i] = pos[b.Parent] + p.Frames[f] * b.LocalPos; // plain forward kinematics
+                }
+                Func<string, Vector3> MP = n => pos[clip.Bones.IndexOf(B(n))];
+                // express both relative to their own hips orientation
+                var mHipsInv = Quaternion.Inverse(B("Hips").Frames[f] * Quaternion.Inverse(B("Hips").RestWorld));
+                var vHipsInv = Quaternion.Inverse(V("hips").rotation * Quaternion.Inverse(VrmModel.Resolve(model.Template.transform, model.HumanBones["hips"]).rotation));
+                for (int k = 0; k < limbs.GetLength(0); k++)
+                {
+                    var md = mHipsInv * (MP(limbs[k, 1]) - MP(limbs[k, 0]));
+                    var vd = vHipsInv * (V(limbs[k, 3]).position - V(limbs[k, 2]).position);
+                    // rotate Mixamo direction into VRM facing
+                    md = vFrame * Quaternion.Inverse(mFrame) * md;
+                    float ang = AngleBetween(md, vd);
+                    if (Environment.GetEnvironmentVariable("ANIMDEBUG") != null) Console.WriteLine("    f" + f + " " + limbs[k, 2] + " " + ang.ToString("0.0") + " m=" + md.normalized + " v=" + vd.normalized);
+                    if (ang > worst) { worst = ang; worstName = limbs[k, 2] + " @" + t.ToString("0.00") + "s"; }
+                }
+            }
+            Console.WriteLine("  worst limb direction error vs Mixamo: " + worst.ToString("0.0") + " deg (" + worstName + ")");
+            Check(worst < 12f, "VRM follows the Mixamo animation");
+
+            // Partial blend on top of a "physics" pose must not drift when applied repeatedly to the same frame.
+            var model2 = VrmLoader.Load(File.ReadAllBytes(vrmFile), "vrm2");
+            var inst2 = model2.Template.transform;
+            var driven = new HashSet<string> { "leftUpperArm", "leftLowerArm", "rightUpperLeg" };
+            var layer2 = new AnimLayer(AnimBinding.Create(clip, model2), null, model2, inst2, driven);
+            var half = new float[(int)AnimRegion.Count];
+            for (int i = 0; i < half.Length; i++) half[i] = 0.5f;
+            Func<string, Transform> V2 = n => VrmModel.Resolve(inst2, model2.HumanBones[n]);
+            var physRest = new Dictionary<string, Quaternion>();
+            foreach (var n in driven) physRest[n] = V2(n).rotation;
+            Quaternion first = Quaternion.identity, firstNeck = Quaternion.identity;
+            float drift = 0, firstDiff = 0;
+            for (int rep = 0; rep < 5; rep++)
+            {
+                foreach (var n in new[] { "leftUpperArm", "leftLowerArm", "rightUpperLeg" }) // parent-first, like the retargeter
+                    V2(n).rotation = physRest[n];
+                layer2.Apply(rep == 0 ? clip.Length * 0.3f : 0f, 0f, 1f, half);
+                float d0 = Quaternion.Angle(first, V2("leftLowerArm").rotation), d1 = Quaternion.Angle(firstNeck, V2("neck").rotation);
+                if (rep == 1) firstDiff = Math.Max(d0, d1);
+                if (rep <= 1) { first = V2("leftLowerArm").rotation; firstNeck = V2("neck").rotation; }
+                else drift = Math.Max(drift, Math.Max(d0, d1));
+            }
+            Console.WriteLine("  repeated 50% blend drift: " + drift.ToString("0.000") + " deg (first frame vs second: " + firstDiff.ToString("0.000") + ")");
+            Check(drift < 0.01f && firstDiff < 1f, "blending is stable frame to frame");
+        }
+
         static IEnumerable<Transform> All(Transform t)
         {
             yield return t;
@@ -121,7 +222,16 @@ namespace HFFVRoid
 
         static int Main(string[] args)
         {
-            foreach (var file in args)
+            var fbx = new List<string>();
+            var vrms = new List<string>();
+            foreach (var a in args) (a.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase) ? fbx : vrms).Add(a);
+            if (fbx.Count > 0)
+            {
+                foreach (var f in fbx) foreach (var v in vrms) AnimTest(f, v);
+                Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");
+                return failures == 0 ? 0 : 1;
+            }
+            foreach (var file in vrms)
             {
                 Console.WriteLine("== " + Path.GetFileName(file));
                 var bytes = File.ReadAllBytes(file);

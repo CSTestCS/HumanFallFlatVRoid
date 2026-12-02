@@ -15,6 +15,8 @@ HOW TO USE
 - Main menu > Customize Character > IMPORT VRM, then choose a .vrm file.
   (If the file window doesn't appear, press Alt+Tab - it may open behind the game.)
 - Or drop .vrm files into  BepInEx\VRoid\Import  and open Customize Character.
+- Optional: IMPORT ANIMATIONS adds a Mixamo idle and walk (download as FBX Binary, walk with
+  "In Place" ticked). Visual only: physics, grabbing and controls are unchanged.
 - Imported avatars appear in LOAD PRESET with a thumbnail. Select one and press LOAD.
 - Delete an avatar like any other preset (LOAD PRESET > DELETE).
 
@@ -24,6 +26,7 @@ SETTINGS (after the first launch): BepInEx\config\com.hffvroid.vrmimport.cfg
 - SpringBones : hair & skirt physics on/off
 - ShadeLift : brightness of shadowed areas
 - SwapLeftRight : only if arms/legs move on the wrong side
+- [Animation] Enabled / Strength / ArmWeight / LegWeight / SpineWeight / HeadWeight / WalkClipSpeed
 
 NOTES
 - Multiplayer safe: no extra network data. Players with this mod and the same .vrm see your

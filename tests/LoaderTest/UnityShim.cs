@@ -73,6 +73,20 @@ namespace UnityEngine
             var t = 2f * Vector3.Cross(u, v);
             return v + q.w * t + Vector3.Cross(u, t);
         }
+        public static Quaternion Slerp(Quaternion a, Quaternion b, float t)
+        {
+            t = Math.Max(0, Math.Min(1, t));
+            float d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+            if (d < 0) { b = new Quaternion(-b.x, -b.y, -b.z, -b.w); d = -d; }
+            if (d > 0.9995f)
+            {
+                var r = new Quaternion(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
+                float m = (float)Math.Sqrt(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
+                return new Quaternion(r.x / m, r.y / m, r.z / m, r.w / m);
+            }
+            double th = Math.Acos(d), s0 = Math.Sin((1 - t) * th) / Math.Sin(th), s1 = Math.Sin(t * th) / Math.Sin(th);
+            return new Quaternion((float)(a.x * s0 + b.x * s1), (float)(a.y * s0 + b.y * s1), (float)(a.z * s0 + b.z * s1), (float)(a.w * s0 + b.w * s1));
+        }
         public static Quaternion Inverse(Quaternion q) { return new Quaternion(-q.x, -q.y, -q.z, q.w); }
         public static Quaternion AngleAxis(float deg, Vector3 axis)
         {
@@ -112,8 +126,13 @@ namespace UnityEngine
         }
         public static float Angle(Quaternion a, Quaternion b)
         {
-            float d = Math.Abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
-            return (float)(Math.Acos(Math.Min(1, d)) * 2 * 180 / Math.PI);
+            // Numerically stable: angle of inv(a)*b from its vector part, in double precision.
+            double ax = a.x, ay = a.y, az = a.z, aw = a.w, bx = b.x, by = b.y, bz = b.z, bw = b.w;
+            double w = aw * bw + ax * bx + ay * by + az * bz;
+            double x = aw * bx - ax * bw - ay * bz + az * by;
+            double y = aw * by + ax * bz - ay * bw - az * bx;
+            double z = aw * bz - ax * by + ay * bx - az * bw;
+            return (float)(2 * Math.Atan2(Math.Sqrt(x * x + y * y + z * z), Math.Abs(w)) * 180 / Math.PI);
         }
     }
 
@@ -209,7 +228,12 @@ namespace UnityEngine
 
     public static class Mathf
     {
+        public const float Deg2Rad = (float)(Math.PI / 180.0);
         public static float Sqrt(float f) { return (float)Math.Sqrt(f); }
+        public static float Sin(float f) { return (float)Math.Sin(f); }
+        public static float Cos(float f) { return (float)Math.Cos(f); }
+        public static int Min(int a, int b) { return Math.Min(a, b); }
+        public static float Repeat(float t, float len) { return t - (float)Math.Floor(t / len) * len; }
         public static float Abs(float f) { return Math.Abs(f); }
         public static float Min(float a, float b) { return Math.Min(a, b); }
         public static float Max(float a, float b) { return Math.Max(a, b); }

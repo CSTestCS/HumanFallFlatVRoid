@@ -44,6 +44,27 @@ Already using BepInEx 5 (e.g. *BepInExPack HumanFallFlat* from Thunderstore)? Us
 - Remove an avatar like any other preset (*LOAD PRESET → DELETE*).
 - Works for both local players (*TOGGLE PLAYER*), in single player and online.
 
+## Idle & walk animations (optional)
+Make your avatar stand and walk more naturally with Mixamo animations. They're **visual only**: the game's physics,
+controls, grabbing and ragdolling work exactly as before, and other players aren't affected.
+
+1. On [mixamo.com](https://www.mixamo.com) (free Adobe account), pick an idle (e.g. *Breathing Idle*) and a walk
+   (e.g. *Walking*). For the walk, tick **In Place**. Download each with **Format: FBX Binary (.fbx)**; "With Skin"
+   or "Without Skin" both work.
+2. In *Customize Character* press **IMPORT ANIMATIONS** and choose the idle file, then the walk file (Cancel skips one).
+   Or drop the `.fbx` files into `BepInEx/VRoid/Import/` (a name containing "walk" or "run" becomes the walk).
+3. They apply to all your VRM avatars, in levels, for you and for other players whose VRM you have.
+   Importing again replaces them.
+
+How it blends:
+- **What it moves:** the VRM's bones only, after the ragdoll has posed them.
+- **Weights:** shoulders, fingers and toes follow the animation. The spine, head, arms and legs blend only partly with
+  the physics pose (see the `Animation` settings).
+- **Walk speed:** idle blends into walk with your real speed, and the walk plays faster or slower to match.
+- **When it switches off:** an arm that's reaching or grabbing (mouse button held) returns to pure physics at once.
+  Jumping, falling, climbing, sliding or being knocked out fade the whole layer out. On the Customize screen the
+  avatar stays in its T-pose.
+
 ## Multiplayer
 The mod is multiplayer-safe: it sends no extra network data and doesn't change physics. The game only shares your saved
 character preset (part names, colors, paint), exactly as without the mod.
@@ -72,6 +93,10 @@ After the first launch, edit `BepInEx/config/com.hffvroid.vrmimport.cfg`:
 | `ShadeLift` | `0.35` | Brightens shadowed areas to approximate VRM toon shading (0 = plain lighting). |
 | `Shaders` | `Standard,…` | Shaders tried for VRM materials. |
 | `OnlineLookPreset` | *(empty)* | Set from the game (see Multiplayer). Folder of the preset others see. |
+| `Animation.Enabled` | `true` | Use imported idle / walk animations. |
+| `Animation.Strength` | `1` | Overall strength of the animation layer (0..1). |
+| `Animation.ArmWeight` / `LegWeight` / `SpineWeight` / `HeadWeight` | `0.6` / `0.35` / `0.5` / `0.5` | How much each body part follows the animation instead of the physics pose. |
+| `Animation.WalkClipSpeed` | `1.6` | Speed (m/s) at which the walk plays at normal rate. |
 | `DeleteUnusedFiles` | `true` | Deleting a VRM preset also deletes its stored `.vrm` copy when unused. |
 
 ## How it works
@@ -87,6 +112,11 @@ After the first launch, edit `BepInEx/config/com.hffvroid.vrmimport.cfg`:
   body meshes on any character whose skin carries the marker and spawns the VRM. Every frame, each VRM bone copies
   the rotation of its ragdoll segment (hips, waist, chest, head, arms, forearms, hands, thighs, legs, feet) relative
   to both T-poses. Fingers, neck and toes follow their parents, and spring bones animate hair and clothes.
+- **Animations** (`FbxReader.cs`, `AnimLayer.cs`): a self-contained binary FBX reader bakes each Mixamo bone's
+  rotation per frame. The rest pose is the bind T-pose, re-expressed in the file's own bone frames so twisted bind
+  matrices can't flip a limb. Clips are retargeted rotation-only and relative to the hips, then blended per body
+  region over the ragdoll-driven pose. Bones the ragdoll drives are first restored to its exact pose every frame,
+  so nothing drifts.
 - **Menu** (`MenuInjector.cs`): clones the game's own *LOAD PRESET* button, so the new button looks native and works
   with keyboard, mouse and controller navigation.
 
@@ -108,6 +138,9 @@ Requires the .NET SDK 8+, `curl` and `zip`/`unzip` (Linux, macOS or Windows with
      stand-in. It checks bind poses against the skeleton, mesh and weight ranges, humanoid bones, spring-bone
      stability, and that a VRM follows a posed and fallen ragdoll skeleton (with random segment axes) within a few
      degrees, feet on the ground.
+   - Animation tests: the FBX reader and retargeting on two Mixamo clips from the three.js examples, checking a T-pose
+     rest, that the VRM's limbs follow the Mixamo skeleton (within about 12° allowing for proportion differences),
+     and that partial blending over a physics pose is stable frame to frame.
    - **InstallerTest**: install, reinstall, config patching and uninstall against fake 32/64-bit game folders.
 
 Project layout:

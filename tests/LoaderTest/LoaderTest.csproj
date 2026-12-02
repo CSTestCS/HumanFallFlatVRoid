@@ -13,5 +13,7 @@
     <Compile Include="../../src/HFFVRoid/MaterialFactory.cs" />
     <Compile Include="../../src/HFFVRoid/SpringBoneSystem.cs" />
     <Compile Include="../../src/HFFVRoid/Retargeter.cs" />
+    <Compile Include="../../src/HFFVRoid/FbxReader.cs" />
+    <Compile Include="../../src/HFFVRoid/AnimLayer.cs" />
   </ItemGroup>
 </Project>

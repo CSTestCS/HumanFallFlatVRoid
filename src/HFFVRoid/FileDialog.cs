@@ -56,7 +56,7 @@ namespace HFFVRoid
 
         public bool IsOpen { get; private set; }
 
-        public void Open(string title, string initialDir)
+        public void Open(string title, string initialDir, string filter = null, string defaultExt = "vrm")
         {
             if (IsOpen) return;
             IsOpen = true;
@@ -76,13 +76,13 @@ namespace HFFVRoid
                     var ofn = new OpenFileName();
                     ofn.lStructSize = Marshal.SizeOf(typeof(OpenFileName));
                     ofn.hwndOwner = owner;
-                    ofn.lpstrFilter = "VRM avatar (*.vrm)\0*.vrm\0All files (*.*)\0*.*\0\0";
+                    ofn.lpstrFilter = filter ?? "VRM avatar (*.vrm)\0*.vrm\0All files (*.*)\0*.*\0\0";
                     ofn.nFilterIndex = 1;
                     ofn.lpstrFile = buffer;
                     ofn.nMaxFile = max;
                     ofn.lpstrInitialDir = initialDir;
                     ofn.lpstrTitle = title;
-                    ofn.lpstrDefExt = "vrm";
+                    ofn.lpstrDefExt = defaultExt;
                     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER | OFN_HIDEREADONLY;
                     if (GetOpenFileNameW(ref ofn))
                         result = Marshal.PtrToStringUni(buffer);

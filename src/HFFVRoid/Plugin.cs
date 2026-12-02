@@ -13,7 +13,7 @@ namespace HFFVRoid
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.hffvroid.vrmimport";
-        public const string Version = "1.2.0";
+        public const string Version = "1.3.0";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -28,8 +28,14 @@ namespace HFFVRoid
         internal static ConfigEntry<string> CfgShaderNames;
         internal static ConfigEntry<bool> CfgDeleteUnusedFiles;
         internal static ConfigEntry<string> CfgOnlineLook;
+        internal static ConfigEntry<bool> CfgAnimEnabled;
+        internal static ConfigEntry<float> CfgAnimStrength, CfgAnimArms, CfgAnimLegs, CfgAnimSpine, CfgAnimHead, CfgAnimWalkSpeed;
 
         private readonly FileDialog dialog = new FileDialog();
+        private enum DialogPurpose { Vrm, AnimIdle, AnimWalk }
+        private DialogPurpose dialogPurpose;
+        private int animImported;
+        private const string FbxFilter = "Mixamo animation (*.fbx)\0*.fbx\0All files (*.*)\0*.*\0\0";
         private CustomizationController lastController;
         private bool pendingDropScan;
 
@@ -68,6 +74,17 @@ namespace HFFVRoid
                 "Preset folder (e.g. pr:Presets/3) that other players see while you wear a VRM. Set it in game with " +
                 "LOAD PRESET > select a normal preset > SET AS ONLINE LOOK. Empty = plain default Human.");
 
+            CfgAnimEnabled = Config.Bind("Animation", "Enabled", true,
+                "Layer imported Mixamo idle / walk animations over the ragdoll pose (visual only).");
+            CfgAnimStrength = Config.Bind("Animation", "Strength", 1f, "0..1 overall strength of the animation layer.");
+            CfgAnimArms = Config.Bind("Animation", "ArmWeight", 0.6f,
+                "0..1 how much the animation moves free arms (an arm that reaches or grabs always follows physics).");
+            CfgAnimLegs = Config.Bind("Animation", "LegWeight", 0.35f, "0..1 how much the animation moves the legs.");
+            CfgAnimSpine = Config.Bind("Animation", "SpineWeight", 0.5f, "0..1 how much the animation moves the spine.");
+            CfgAnimHead = Config.Bind("Animation", "HeadWeight", 0.5f, "0..1 how much the animation moves the neck and head.");
+            CfgAnimWalkSpeed = Config.Bind("Animation", "WalkClipSpeed", 1.6f,
+                "Walking speed (m/s) at which the walk animation plays at normal speed.");
+
             // Patch each hook separately so one missing game method (after a game update) doesn't disable the rest.
             var harmony = new Harmony(Guid);
             foreach (var patch in new[] { typeof(Patch_ApplyPreset), typeof(Patch_RootMenuFocus), typeof(Patch_DeletePreset),
@@ -92,8 +109,32 @@ namespace HFFVRoid
         {
             if (dialog.IsOpen) return;
             string start = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            dialogPurpose = DialogPurpose.Vrm;
             dialog.Open("Choose a VRM avatar to import into Human: Fall Flat", start);
             toastText = "Choose a .vrm file in the window that opened (press Alt+Tab if you can't see it).";
+            toastError = false;
+            toastUntil = float.MaxValue;
+        }
+
+        /// <summary>Two file pickers in a row: idle animation, then walk animation (either can be skipped).</summary>
+        internal void OpenAnimationDialogs()
+        {
+            if (dialog.IsOpen) return;
+            animImported = 0;
+            OpenAnimDialog(DialogPurpose.AnimIdle);
+        }
+
+        private void OpenAnimDialog(DialogPurpose p)
+        {
+            dialogPurpose = p;
+            string start = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string downloads = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            if (System.IO.Directory.Exists(downloads)) start = downloads;
+            bool idle = p == DialogPurpose.AnimIdle;
+            dialog.Open((idle ? "Step 1 of 2: choose an IDLE" : "Step 2 of 2: choose a WALK") +
+                        " animation (Mixamo .fbx) - Cancel to skip", start, FbxFilter, "fbx");
+            toastText = (idle ? "Choose an IDLE" : "Choose a WALK") + " animation (.fbx from Mixamo), or Cancel to skip. " +
+                        "Press Alt+Tab if you can't see the window.";
             toastError = false;
             toastUntil = float.MaxValue;
         }
@@ -104,8 +145,32 @@ namespace HFFVRoid
             if (dialog.TryGetResult(out path, out err))
             {
                 toastUntil = 0;
-                if (err != null) Toast("The file dialog failed: " + err + ". Put .vrm files in " + VrmLibrary.ImportDir + " instead.", true);
-                else if (path != null) ImportFromDialog(path);
+                if (err != null)
+                    Toast("The file dialog failed: " + err + ". Put files in " + VrmLibrary.ImportDir + " instead.", true);
+                else if (dialogPurpose == DialogPurpose.Vrm)
+                {
+                    if (path != null) ImportFromDialog(path);
+                }
+                else
+                {
+                    var slot = dialogPurpose == DialogPurpose.AnimIdle ? AnimLibrary.Slot.Idle : AnimLibrary.Slot.Walk;
+                    bool failed = false;
+                    if (path != null)
+                    {
+                        try { AnimLibrary.Import(path, slot); animImported++; }
+                        catch (Exception e)
+                        {
+                            failed = true;
+                            Log.LogError("Animation import failed: " + e);
+                            Toast("Could not import that " + slot.ToString().ToLowerInvariant() + " animation: " + e.Message, true);
+                        }
+                    }
+                    if (dialogPurpose == DialogPurpose.AnimIdle) OpenAnimDialog(DialogPurpose.AnimWalk);
+                    else if (!failed)
+                        Toast(animImported > 0
+                            ? "Animations imported. Your VRM avatars use them in levels while standing and walking."
+                            : "No animations imported.", false);
+                }
             }
 
             // Pick up files dropped into BepInEx/VRoid/Import each time the customization scene is entered.
@@ -121,6 +186,8 @@ namespace HFFVRoid
                 pendingDropScan = false;
                 try { VrmLibrary.RefreshThumbnailsOnce(); }
                 catch (Exception e) { Log.LogError("Thumbnail refresh failed: " + e); }
+                try { AnimLibrary.ImportDropFolder(); }
+                catch (Exception e) { Log.LogError("Animation import folder scan failed: " + e); }
                 try { VrmLibrary.ImportDropFolder(); }
                 catch (Exception e) { Log.LogError("Import folder scan failed: " + e); }
                 try { OnlineLook.SyncAll(); }

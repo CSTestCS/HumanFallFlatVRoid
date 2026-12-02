@@ -21,6 +21,17 @@ namespace HFFVRoid
         private Vector3 lastHipsPos;
         private int frame;
 
+        // Mixamo idle / walk layer (visual only)
+        private AnimLayer anim;
+        private int animVersion = -1;
+        private Human human;
+        private bool humanSearched;
+        private Transform hffHipsT;
+        private readonly HashSet<string> physicsBones = new HashSet<string>();
+        private readonly float[] animWeights = new float[(int)AnimRegion.Count];
+        private float standW, armFreeL = 1f, armFreeR = 1f, walkBlend, speed;
+        private Vector3 lastHffHips;
+
         // ------------------------------------------------------------------ entry point from the ApplyPreset patch
 
         public static void OnPresetApplied(RagdollCustomization c, RagdollPresetMetadata preset)
@@ -122,6 +133,13 @@ namespace HFFVRoid
                 int[] path;
                 if (model.HumanBones.TryGetValue(Retargeter.VrmNames[i], out path)) vBones[i] = VrmModel.Resolve(root, path);
             }
+            physicsBones.Clear();
+            for (int i = 0; i < Retargeter.Count; i++)
+                if (segT[i] != null && vBones[i] != null) physicsBones.Add(Retargeter.VrmNames[i]);
+            hffHipsT = segT[0];
+            if (hffHipsT != null) lastHffHips = hffHipsT.position;
+            anim = null;
+            animVersion = -1;
 
             Vector3? hHeadTop = null;
             if (Plugin.CfgScaleMode.Value == ScaleMode.HeadTop && segs[3] != null && segs[3].transform != null)
@@ -315,6 +333,7 @@ namespace HFFVRoid
             instance = null;
             springs = null;
             retargeter = null;
+            anim = null;
             hash = null;
             model = null;
         }
@@ -335,6 +354,8 @@ namespace HFFVRoid
             for (int i = 0; i < hidden.Count; i++)
                 if (hidden[i] != null && hidden[i].enabled) hidden[i].enabled = false;
             retargeter.Apply();
+            try { UpdateAnimation(Time.deltaTime); }
+            catch (Exception e) { Plugin.Log.LogError("Animation layer failed, turning it off for this avatar: " + e); anim = null; animVersion = int.MinValue; }
             Vector3 hips = retargeter.VrmHips.position;
             if (springs != null)
             {
@@ -342,6 +363,82 @@ namespace HFFVRoid
                 else springs.Update(Time.deltaTime);
             }
             lastHipsPos = hips;
+        }
+
+        // ------------------------------------------------------------------ Mixamo idle / walk layer
+
+        /// <summary>
+        /// Blends the imported idle / walk clips over the physics pose. Only the VRM's bones are touched, after the
+        /// ragdoll has posed them; the game's physics, controls and grabbing are unaffected. The layer fades out
+        /// whenever the character isn't simply standing or walking, and per arm while that arm reaches or grabs.
+        /// </summary>
+        private void UpdateAnimation(float dt)
+        {
+            if (animVersion == int.MinValue) return; // disabled after an error
+            if (!Plugin.CfgAnimEnabled.Value || !AnimLibrary.HasAny)
+            {
+                if (anim != null)
+                {
+                    // Switched off: put animated bones back to rest once.
+                    for (int i = 0; i < animWeights.Length; i++) animWeights[i] = 0f;
+                    anim.Apply(0f, 0f, 1f, animWeights);
+                    anim = null;
+                    animVersion = -1;
+                }
+                return;
+            }
+            if (dt <= 0f) return;
+            if (!humanSearched)
+            {
+                humanSearched = true;
+                human = GetComponentInParent<Human>(); // null on the Customize screen: keep the T-pose there
+            }
+            if (human == null || hffHipsT == null) return;
+            if (anim == null || animVersion != AnimLibrary.Version)
+            {
+                animVersion = AnimLibrary.Version;
+                var idle = AnimLibrary.Binding(AnimLibrary.Slot.Idle, model, hash);
+                var walk = AnimLibrary.Binding(AnimLibrary.Slot.Walk, model, hash);
+                anim = idle != null || walk != null ? new AnimLayer(idle, walk, model, instance.transform, physicsBones) : null;
+                if (anim == null) return;
+            }
+
+            // Horizontal speed from the ragdoll's hips (works for remote players too).
+            Vector3 hp = hffHipsT.position;
+            Vector3 v = (hp - lastHffHips) / dt;
+            lastHffHips = hp;
+            v.y = 0f;
+            float inst = v.magnitude;
+            if (inst > 20f) inst = 0f; // teleport / respawn
+            speed = Mathf.Lerp(speed, inst, Mathf.Clamp01(dt * 6f));
+
+            var st = human.state;
+            bool standing = (st == HumanState.Idle || st == HumanState.Walk) && !human.isClimbing;
+            var c = human.controls;
+            bool leftBusy = c != null && (c.leftGrab || c.leftExtend > 0.1f);
+            bool rightBusy = c != null && (c.rightGrab || c.rightExtend > 0.1f);
+
+            float k = Mathf.Clamp01(dt * 6f);
+            standW = Mathf.Lerp(standW, standing ? 1f : 0f, k);
+            armFreeL = Mathf.Lerp(armFreeL, leftBusy ? 0f : 1f, Mathf.Clamp01(dt * 10f));
+            armFreeR = Mathf.Lerp(armFreeR, rightBusy ? 0f : 1f, Mathf.Clamp01(dt * 10f));
+            float targetWalk = standing ? Mathf.Clamp01((speed - 0.4f) / 0.8f) : 0f;
+            walkBlend = Mathf.Lerp(walkBlend, targetWalk, k);
+            float rate = Mathf.Clamp(speed / Mathf.Max(0.1f, Plugin.CfgAnimWalkSpeed.Value), 0.6f, 1.8f);
+
+            float s = Mathf.Clamp01(Plugin.CfgAnimStrength.Value);
+            float g = s * standW;
+            animWeights[(int)AnimRegion.Spine] = g * Plugin.CfgAnimSpine.Value;
+            animWeights[(int)AnimRegion.Head] = g * Plugin.CfgAnimHead.Value;
+            animWeights[(int)AnimRegion.ShoulderL] = g * armFreeL;
+            animWeights[(int)AnimRegion.ShoulderR] = g * armFreeR;
+            animWeights[(int)AnimRegion.ArmL] = g * Plugin.CfgAnimArms.Value * armFreeL;
+            animWeights[(int)AnimRegion.ArmR] = g * Plugin.CfgAnimArms.Value * armFreeR;
+            animWeights[(int)AnimRegion.FingersL] = s * armFreeL;
+            animWeights[(int)AnimRegion.FingersR] = s * armFreeR;
+            animWeights[(int)AnimRegion.Legs] = g * Plugin.CfgAnimLegs.Value;
+            animWeights[(int)AnimRegion.Toes] = g;
+            anim.Apply(dt, walkBlend, rate, animWeights);
         }
 
         private void OnEnable()
