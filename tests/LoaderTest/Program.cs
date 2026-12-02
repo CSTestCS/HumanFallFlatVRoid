@@ -25,6 +25,37 @@ namespace HFFVRoid
         static int failures;
         static void Check(bool ok, string what) { if (!ok) { failures++; Console.WriteLine("  FAIL: " + what); } }
 
+        /// <summary>
+        /// Swings the arms and the hips around for two seconds while spring bones simulate, and returns how deep any
+        /// spring joint got inside its colliders (measured against the generated body colliders).
+        /// </summary>
+        static float BodyMotionPenetration(byte[] vrm, bool bodyColliders)
+        {
+            var m = VrmLoader.Load(vrm, "motion");
+            var root = m.Template.transform;
+            Func<string, Transform> V = n => VrmModel.Resolve(root, m.HumanBones[n]);
+            var probe = new SpringBoneSystem(m, root, 1f, true);      // measures against all colliders
+            var sim = bodyColliders ? probe : new SpringBoneSystem(m, root, 1f, false);
+            var la = V("leftUpperArm"); var ra = V("rightUpperArm"); var hips = V("hips");
+            var ll = V("leftUpperLeg"); var rl = V("rightUpperLeg");
+            Quaternion la0 = la.localRotation, ra0 = ra.localRotation, h0 = hips.localRotation, ll0 = ll.localRotation, rl0 = rl.localRotation;
+            float worst = 0f;
+            for (int f = 0; f < 120; f++)
+            {
+                float t = f / 60f;
+                // arms sweep up/back through the hair and down through the skirt, legs kick, hips twist
+                la.localRotation = Quaternion.AngleAxis(90f * (float)Math.Sin(t * 3), Vector3.forward) * Quaternion.AngleAxis(-70f * (float)Math.Abs(Math.Sin(t * 2)), Vector3.up) * la0;
+                ra.localRotation = Quaternion.AngleAxis(-90f * (float)Math.Sin(t * 3 + 1), Vector3.forward) * Quaternion.AngleAxis(70f * (float)Math.Abs(Math.Sin(t * 2)), Vector3.up) * ra0;
+                ll.localRotation = Quaternion.AngleAxis(60f * (float)Math.Sin(t * 5), Vector3.right) * ll0;
+                rl.localRotation = Quaternion.AngleAxis(-60f * (float)Math.Sin(t * 5), Vector3.right) * rl0;
+                hips.localRotation = Quaternion.AngleAxis(40f * (float)Math.Sin(t * 4), Vector3.up) * h0;
+                sim.Update(1f / 60f);
+                if (!bodyColliders) probe.CopyTailsFrom(sim);
+                if (f > 30) worst = Math.Max(worst, probe.MaxPenetration());
+            }
+            return worst;
+        }
+
         static float AngleBetween(Vector3 a, Vector3 b)
         {
             return (float)(Math.Acos(Math.Max(-1, Math.Min(1, Vector3.Dot(a.normalized, b.normalized)))) * 180 / Math.PI);
@@ -308,6 +339,18 @@ namespace HFFVRoid
                 var fwd = Vector3.Cross(right, (head - hips).normalized);
                 Console.WriteLine("  facing=" + fwd + " humanBones=" + model.HumanBones.Count + " springJoints=" + model.Joints.Count + " colliders=" + model.Colliders.Count);
 
+                // Generated body colliders: hair / skirts must not pass through the body when it moves.
+                int withBody = 0; foreach (var jd in model.Joints) if (jd.AutoColliderIndices != null && jd.AutoColliderIndices.Length > 0) withBody++;
+                var radii = new List<string>(); foreach (int ci in model.AutoColliders) radii.Add((model.Colliders[ci].Radius * 100).ToString("0"));
+                Console.WriteLine("  body colliders=" + model.AutoColliders.Count + " (radii cm: " + string.Join(",", radii) + "), spring joints using them: " + withBody + "/" + model.Joints.Count);
+                if (model.Joints.Count > 0 && model.AutoColliders.Count > 0)
+                {
+                    Check(model.AutoColliders.Count >= 8, "body colliders generated");
+                    float without = BodyMotionPenetration(bytes, false), with = BodyMotionPenetration(bytes, true);
+                    Console.WriteLine("  deepest spring bone inside the body while moving: " + (without * 100).ToString("0.0") +
+                                      " cm without body colliders, " + (with * 100).ToString("0.0") + " cm with");
+                    Check(with < 0.02f, "spring bones stay outside the body");
+                }
                 // Spring bones: simulate a second and make sure nothing explodes.
                 var springs = new SpringBoneSystem(model, root, 0.6f);
                 for (int i = 0; i < 120; i++)

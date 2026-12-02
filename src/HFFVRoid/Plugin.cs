@@ -13,7 +13,7 @@ namespace HFFVRoid
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.hffvroid.vrmimport";
-        public const string Version = "1.4.0";
+        public const string Version = "1.5.0";
 
         internal static Plugin Instance;
         internal static ManualLogSource Log;
@@ -25,10 +25,11 @@ namespace HFFVRoid
         internal static ConfigEntry<bool> CfgSpringBones;
         internal static ConfigEntry<bool> CfgMatchRestPose;
         internal static ConfigEntry<bool> CfgMirror;
+        internal static ConfigEntry<bool> CfgBodyColliders;
         internal static ConfigEntry<string> CfgShaderNames;
         internal static ConfigEntry<bool> CfgDeleteUnusedFiles;
         internal static ConfigEntry<string> CfgOnlineLook;
-        internal static ConfigEntry<bool> CfgAnimEnabled;
+        internal static ConfigEntry<bool> CfgAnimEnabled, CfgAnimWobble;
         internal static ConfigEntry<bool> CfgOutfitMessage, CfgOutfitResetPerLevel, CfgOutfitDrowning;
         internal static ConfigEntry<float> CfgAnimStrength, CfgAnimArms, CfgAnimLegs, CfgAnimSpine, CfgAnimHead, CfgAnimWalkSpeed;
 
@@ -60,6 +61,9 @@ namespace HFFVRoid
                 "Bend the VRM's limbs to match the game character's rest pose before following it. Turn off to use the VRM's own T-pose.");
             CfgMirror = Config.Bind("Avatar", "SwapLeftRight", false,
                 "Swap the avatar's left and right limbs. Only needed if arms/legs move on the wrong side.");
+            CfgBodyColliders = Config.Bind("Avatar", "BodyColliders", true,
+                "Keep hair / skirts / accessories from passing through the avatar's body, arms and legs (colliders generated " +
+                "from the model, in addition to the ones in the VRM file).");
             CfgSpringBones = Config.Bind("Avatar", "SpringBones", true, "Simulate VRM hair / skirt / accessory physics.");
             CfgShadeLift = Config.Bind("Rendering", "ShadeLift", 0.35f,
                 "0..1. Brightens shadowed parts of the avatar to mimic VRM toon shading. 0 = plain lighting.");
@@ -77,6 +81,10 @@ namespace HFFVRoid
 
             CfgAnimEnabled = Config.Bind("Animation", "Enabled", true,
                 "Layer imported Mixamo idle / walk animations over the ragdoll pose (visual only).");
+            CfgAnimWobble = Config.Bind("Animation", "Wobble", false,
+                "false = while standing / walking the avatar keeps upright hips and fully follows the idle / walk animation " +
+                "(no ragdoll sway). true = keep the game character's wobble and only blend the animation partly " +
+                "(ArmWeight / LegWeight / SpineWeight / HeadWeight). Reaching, grabbing, jumping and falling always use physics.");
             CfgAnimStrength = Config.Bind("Animation", "Strength", 1f, "0..1 overall strength of the animation layer.");
             CfgAnimArms = Config.Bind("Animation", "ArmWeight", 0.6f,
                 "0..1 how much the animation moves free arms (an arm that reaches or grabs always follows physics).");

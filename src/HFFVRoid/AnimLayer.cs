@@ -195,6 +195,8 @@ namespace HFFVRoid
         private readonly Transform hips;
         private float idlePhase, walkPhase;
         private Quaternion[] physicsPose;
+        private Quaternion hipsRest = Quaternion.identity; // VRM hips rotation in the model's rest pose
+        private Vector3 modelForward = Vector3.forward;   // VRM facing direction in model space
 
         /// <param name="instance">The VRM instance (a clone of the model template).</param>
         /// <param name="physicsBones">Names of the VRM humanoid bones the ragdoll drives.</param>
@@ -205,6 +207,17 @@ namespace HFFVRoid
             var templateRoot = model.Template.transform;
             int[] hp;
             if (model.HumanBones.TryGetValue("hips", out hp)) hips = VrmModel.Resolve(instance, hp);
+            try
+            {
+                Func<string, Transform> tb = n => { int[] p; return model.HumanBones.TryGetValue(n, out p) ? VrmModel.Resolve(templateRoot, p) : null; };
+                Transform th = tb("hips"), thd = tb("head"), tl = tb("leftUpperArm"), tr = tb("rightUpperArm");
+                hipsRest = th.rotation;
+                Vector3 up = (thd.position - th.position).normalized, right = (tr.position - tl.position).normalized;
+                Vector3 f = Vector3.Cross(right, up);
+                f.y = 0f;
+                if (f.sqrMagnitude > 1e-6f) modelForward = f.normalized;
+            }
+            catch { }
             var names = new List<string>();
             var paths = new Dictionary<string, int[]>();
             foreach (var bnd in new[] { idle, walk })
@@ -266,7 +279,9 @@ namespace HFFVRoid
         /// <param name="walkBlend">0 = idle clip, 1 = walk clip.</param>
         /// <param name="walkRate">Walk playback speed multiplier.</param>
         /// <param name="weights">Per-region blend weights (0 = pure physics pose, 1 = pure animation), indexed by AnimRegion.</param>
-        public void Apply(float dt, float walkBlend, float walkRate, float[] weights)
+        /// <param name="steady">0..1: how much to replace the ragdoll's hip sway with an upright hips orientation that
+        /// only keeps the facing direction (removes the game character's wobble).</param>
+        public void Apply(float dt, float walkBlend, float walkRate, float[] weights, float steady = 0f)
         {
             if (hips == null) return;
             if (idle != null && idle.Clip.Length > 0) idlePhase = Mathf.Repeat(idlePhase + dt / idle.Clip.Length, 1f);
@@ -278,6 +293,19 @@ namespace HFFVRoid
             // Remember the ragdoll pose before anything above these bones changes.
             for (int i = 0; i < targets.Length; i++)
                 if (targets[i].PhysicsDriven && targets[i].T != null) physicsPose[i] = targets[i].T.rotation;
+            if (steady > 0.001f)
+            {
+                // Facing direction of the ragdoll's hips, flattened onto the ground plane.
+                Vector3 f = hips.rotation * Quaternion.Inverse(hipsRest) * modelForward;
+                f.y = 0f;
+                if (f.sqrMagnitude > 1e-4f)
+                {
+                    Quaternion upright = Quaternion.LookRotation(f.normalized, Vector3.up) *
+                                         Quaternion.Inverse(Quaternion.LookRotation(modelForward, Vector3.up)) * hipsRest;
+                    hips.rotation = Quaternion.Slerp(hips.rotation, upright, Mathf.Clamp01(steady));
+                    hipsRot = hips.rotation;
+                }
+            }
             Quaternion invIdle = Quaternion.identity, invWalk = Quaternion.identity;
             bool haveIdle = false, haveWalk = false;
             for (int i = 0; i < targets.Length; i++)

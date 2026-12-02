@@ -27,6 +27,7 @@ namespace HFFVRoid
         public float Drag;
         public float HitRadius;
         public int[] ColliderIndices;    // into VrmModel.Colliders
+        public int[] AutoColliderIndices; // generated body colliders this joint may hit (into VrmModel.Colliders)
         public int[] CenterPath;         // optional
     }
 
@@ -50,6 +51,8 @@ namespace HFFVRoid
         /// <summary>Highest point of the head mesh (incl. hair / ears) in the rest pose, in head-bone local space.</summary>
         public Vector3 HeadTopLocal;
         public bool HasHeadTop;
+        /// <summary>Indices (into Colliders) of body colliders generated from the mesh, not from the VRM file.</summary>
+        public readonly List<int> AutoColliders = new List<int>();
 
         public static int[] PathOf(Transform t, Transform root)
         {
@@ -191,6 +194,7 @@ namespace HFFVRoid
                 ReadHumanoid(model, root.transform);
                 BuildMeshes(root.transform, model);
                 if (isVrm0) ReadSprings0(model, root.transform); else ReadSprings1(model, root.transform);
+                AssignAutoColliders(model, root.transform);
             }
             catch
             {
@@ -577,6 +581,31 @@ namespace HFFVRoid
             float bestUp = float.NegativeInfinity;
             Vector3 bestPoint = Vector3.zero;
 
+            // Body capsules for spring-bone collisions: sized from the distance of each body part's vertices to its
+            // bone line, so they match this model (clothes included).
+            var segs = new List<BodySeg>();
+            var segOfBone = new Dictionary<Transform, BodySeg>();
+            Func<string, Transform> hb = n => { int[] p; return model.HumanBones.TryGetValue(n, out p) ? VrmModel.Resolve(root, p) : null; };
+            Action<string[], string, string, float> addSeg = (owners, from, to, pct) =>
+            {
+                Transform a = hb(from), b = hb(to);
+                if (a == null || b == null || (b.position - a.position).sqrMagnitude < 1e-6f) return;
+                var seg = new BodySeg { Bone = a, A = a.position, B = b.position, Percentile = pct };
+                foreach (var o in owners) { var t = hb(o); if (t != null && !segOfBone.ContainsKey(t)) segOfBone[t] = seg; }
+                segs.Add(seg);
+            };
+            string chestName = hb("upperChest") != null ? "upperChest" : (hb("chest") != null ? "chest" : "spine");
+            addSeg(new[] { "hips", "spine" }, "hips", hb("chest") != null ? "chest" : "spine", 0.5f);
+            if (chestName != "spine") addSeg(new[] { "chest", "upperChest" }, hb("chest") != null ? "chest" : chestName, "neck", 0.5f);
+            foreach (var side in new[] { "left", "right" })
+            {
+                addSeg(new[] { side + "UpperArm" }, side + "UpperArm", side + "LowerArm", 0.6f);
+                addSeg(new[] { side + "LowerArm" }, side + "LowerArm", side + "Hand", 0.6f);
+                addSeg(new[] { side + "Hand" }, side + "Hand", side + "MiddleProximal", 0.6f);
+                addSeg(new[] { side + "UpperLeg" }, side + "UpperLeg", side + "LowerLeg", 0.6f);
+                addSeg(new[] { side + "LowerLeg" }, side + "LowerLeg", side + "Foot", 0.6f);
+            }
+
             var jn = J.Arr(gltf, "nodes");
             var meshes = J.Arr(gltf, "meshes");
             var skins = J.Arr(gltf, "skins");
@@ -623,10 +652,13 @@ namespace HFFVRoid
                     // Rest-pose (skinned) position of head vertices: sum_i w_i * bone_i.localToWorld * bindpose_i * v
                     var skinM = new Matrix4x4[bones.Length];
                     var isHead = new bool[bones.Length];
+                    var segOf = new BodySeg[bones.Length];
                     for (int b = 0; b < bones.Length; b++)
                     {
                         skinM[b] = bones[b].localToWorldMatrix * bindposes[b];
                         isHead[b] = headSet.Contains(bones[b]);
+                        BodySeg sg;
+                        if (segOfBone.TryGetValue(bones[b], out sg)) segOf[b] = sg;
                     }
                     for (int v = 0; v < verts.Count; v++)
                     {
@@ -635,12 +667,13 @@ namespace HFFVRoid
                         if (w.weight1 > dw) { dom = w.boneIndex1; dw = w.weight1; }
                         if (w.weight2 > dw) { dom = w.boneIndex2; dw = w.weight2; }
                         if (w.weight3 > dw) { dom = w.boneIndex3; }
-                        if (dom < 0 || dom >= bones.Length || !isHead[dom]) continue;
+                        if (dom < 0 || dom >= bones.Length || (!isHead[dom] && segOf[dom] == null)) continue;
                         Vector3 p = Vector3.zero;
                         if (w.weight0 > 0 && w.boneIndex0 < bones.Length) p += skinM[w.boneIndex0].MultiplyPoint3x4(verts[v]) * w.weight0;
                         if (w.weight1 > 0 && w.boneIndex1 < bones.Length) p += skinM[w.boneIndex1].MultiplyPoint3x4(verts[v]) * w.weight1;
                         if (w.weight2 > 0 && w.boneIndex2 < bones.Length) p += skinM[w.boneIndex2].MultiplyPoint3x4(verts[v]) * w.weight2;
                         if (w.weight3 > 0 && w.boneIndex3 < bones.Length) p += skinM[w.boneIndex3].MultiplyPoint3x4(verts[v]) * w.weight3;
+                        if (segOf[dom] != null) { segOf[dom].Add(p); continue; }
                         float d = Vector3.Dot(p, up);
                         if (d > bestUp) { bestUp = d; bestPoint = p; }
                     }
@@ -681,6 +714,98 @@ namespace HFFVRoid
                 model.HeadTopLocal = head.InverseTransformPoint(bestPoint);
                 model.HasHeadTop = true;
             }
+
+            // Generated body colliders
+            foreach (var sg in segs)
+            {
+                float r = sg.Radius();
+                if (r <= 0f) continue;
+                model.Colliders.Add(new SpringColliderDef
+                {
+                    Path = VrmModel.PathOf(sg.Bone, root),
+                    Offset = Vector3.zero,
+                    IsCapsule = true,
+                    Tail = sg.Bone.InverseTransformPoint(sg.B),
+                    Radius = r,
+                });
+                model.AutoColliders.Add(model.Colliders.Count - 1);
+            }
+            if (model.HasHeadTop)
+            {
+                // Head: sphere between the head joint and the top of the head.
+                Vector3 top = head.TransformPoint(model.HeadTopLocal);
+                float h = Vector3.Dot(top - head.position, up);
+                if (h > 0.02f)
+                {
+                    Vector3 center = head.position + up * (h * 0.5f);
+                    model.Colliders.Add(new SpringColliderDef
+                    {
+                        Path = VrmModel.PathOf(head, root),
+                        Offset = head.InverseTransformPoint(center),
+                        Radius = h * 0.45f,
+                    });
+                    model.AutoColliders.Add(model.Colliders.Count - 1);
+                }
+            }
+        }
+
+        /// <summary>A body part sampled to size a generated capsule collider.</summary>
+        private sealed class BodySeg
+        {
+            public Transform Bone;
+            public Vector3 A, B;
+            public float Percentile;
+            private readonly List<float> dist = new List<float>();
+
+            public void Add(Vector3 p)
+            {
+                Vector3 ab = B - A;
+                float t = Mathf.Clamp01(Vector3.Dot(p - A, ab) / ab.sqrMagnitude);
+                dist.Add((p - (A + ab * t)).magnitude);
+            }
+
+            public float Radius()
+            {
+                if (dist.Count < 12) return 0f;
+                dist.Sort();
+                float r = dist[Mathf.Clamp((int)(dist.Count * Percentile), 0, dist.Count - 1)];
+                return Mathf.Clamp(r, 0.01f, 0.3f);
+            }
+        }
+
+        /// <summary>
+        /// Lets every spring joint collide with the generated body colliders, except ones it already touches in the
+        /// rest pose (e.g. hair roots inside the head, a skirt's top inside the hips) so they don't fight the model.
+        /// </summary>
+        private void AssignAutoColliders(VrmModel model, Transform root)
+        {
+            if (model.AutoColliders.Count == 0) return;
+            foreach (var j in model.Joints)
+            {
+                var t = VrmModel.Resolve(root, j.Path);
+                if (t == null) continue;
+                Vector3 tail = j.TailPath != null ? VrmModel.Resolve(root, j.TailPath).position : t.TransformPoint(j.VirtualTailLocal);
+                var list = new List<int>();
+                foreach (int ci in model.AutoColliders)
+                {
+                    var c = model.Colliders[ci];
+                    var ct = VrmModel.Resolve(root, c.Path);
+                    if (ct == null || ct == t) continue;
+                    float r = c.Radius + j.HitRadius + 0.005f;
+                    if (DistToCollider(ct, c, tail) < r || DistToCollider(ct, c, t.position) < r) continue;
+                    list.Add(ci);
+                }
+                j.AutoColliderIndices = list.ToArray();
+            }
+        }
+
+        private static float DistToCollider(Transform ct, SpringColliderDef c, Vector3 p)
+        {
+            Vector3 a = ct.TransformPoint(c.Offset);
+            if (!c.IsCapsule) return (p - a).magnitude;
+            Vector3 b = ct.TransformPoint(c.Tail), ab = b - a;
+            float t = ab.sqrMagnitude > 1e-12f ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
+            return (p - (a + ab * t)).magnitude;
         }
 
         private Mesh BuildMesh(object meshJson, bool skinned, out Material[] materials,

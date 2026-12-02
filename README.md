@@ -73,7 +73,8 @@ doesn't count.
 1. Wear your VRM, then press **FALL OUTFIT** in *Customize Character*.
 2. Tick the parts that are allowed to fall off: the avatar's material slots, e.g. *Tops*, *Bottoms*, *Shoes*,
    *Accessory*. Use **Try a fall** to preview, **Restore** to undo the preview, then **Save**.
-3. In a level, each fall out of the world hides the next ticked part. The order is a fixed shuffle per avatar.
+3. In a level, each fall out of the world hides the next ticked part (one per fall, even if the game reports the same
+   fall several times). The order is a fixed shuffle per avatar.
    - **Nothing ticked, or everything ticked already gone:** nothing happens.
    - **New level:** everything comes back (setting `RestoreEachLevel`).
    - **Drowning:** doesn't count unless you turn on `CountDrowning`.
@@ -114,9 +115,11 @@ After the first launch, edit `BepInEx/config/com.hffvroid.vrmimport.cfg`:
 | `ShadeLift` | `0.35` | Brightens shadowed areas to approximate VRM toon shading (0 = plain lighting). |
 | `Shaders` | `Standard,…` | Shaders tried for VRM materials. |
 | `OnlineLookPreset` | *(empty)* | Set from the game (see Multiplayer). Folder of the preset others see. |
+| `BodyColliders` | `true` | Keeps hair, skirts and accessories from passing through the avatar's body, arms and legs. Capsules are generated from the model's mesh, on top of the VRM file's own colliders. |
 | `Animation.Enabled` | `true` | Use imported idle / walk animations. |
+| `Animation.Wobble` | `false` | `false`: while standing or walking, the avatar keeps upright hips and plays the idle / walk animation fully, with no ragdoll sway. `true`: keep the game's wobble and blend the animation only partly (the weights below). Reaching, grabbing, jumping and falling always use physics. |
 | `Animation.Strength` | `1` | Overall strength of the animation layer (0..1). |
-| `Animation.ArmWeight` / `LegWeight` / `SpineWeight` / `HeadWeight` | `0.6` / `0.35` / `0.5` / `0.5` | How much each body part follows the animation instead of the physics pose. |
+| `Animation.ArmWeight` / `LegWeight` / `SpineWeight` / `HeadWeight` | `0.6` / `0.35` / `0.5` / `0.5` | With `Wobble = true`: how much each body part follows the animation instead of the physics pose. |
 | `Animation.WalkClipSpeed` | `1.6` | Speed (m/s) at which the walk plays at normal rate. |
 | `FallOutfit.ShowMessage` / `RestoreEachLevel` / `CountDrowning` | `true` / `true` / `false` | Fall outfit options. |
 | `DeleteUnusedFiles` | `true` | Deleting a VRM preset also deletes its stored `.vrm` copy when unused. |

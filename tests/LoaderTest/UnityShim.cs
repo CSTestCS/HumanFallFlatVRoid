@@ -240,6 +240,7 @@ namespace UnityEngine
         public static int Max(int a, int b) { return Math.Max(a, b); }
         public static float Clamp01(float f) { return Math.Max(0, Math.Min(1, f)); }
         public static int Clamp(int v, int lo, int hi) { return Math.Max(lo, Math.Min(hi, v)); }
+        public static float Clamp(float v, float lo, float hi) { return Math.Max(lo, Math.Min(hi, v)); }
     }
 
     public static class Time

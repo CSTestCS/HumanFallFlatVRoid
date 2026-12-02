@@ -32,7 +32,8 @@ namespace HFFVRoid
         private readonly List<Joint> joints = new List<Joint>();
         private readonly float scale;
 
-        public SpringBoneSystem(VrmModel model, Transform root, float scale)
+        /// <param name="bodyColliders">Also collide with the body colliders generated from the mesh.</param>
+        public SpringBoneSystem(VrmModel model, Transform root, float scale, bool bodyColliders = true)
         {
             this.scale = scale;
             var colliders = new Collider[model.Colliders.Count];
@@ -60,6 +61,9 @@ namespace HFFVRoid
                 if (d.ColliderIndices != null)
                     foreach (int ci in d.ColliderIndices)
                         if (ci >= 0 && ci < colliders.Length && colliders[ci] != null) cl.Add(colliders[ci]);
+                if (bodyColliders && d.AutoColliderIndices != null)
+                    foreach (int ci in d.AutoColliderIndices)
+                        if (ci >= 0 && ci < colliders.Length && colliders[ci] != null && !cl.Contains(colliders[ci])) cl.Add(colliders[ci]);
                 joints.Add(new Joint
                 {
                     T = t,
@@ -75,6 +79,33 @@ namespace HFFVRoid
                 });
             }
             Reset();
+        }
+
+        /// <summary>Deepest penetration (world units) of any joint tail into one of its colliders (diagnostics/tests).</summary>
+        public float MaxPenetration()
+        {
+            float worst = 0f;
+            foreach (var j in joints)
+                foreach (var col in j.Colliders)
+                {
+                    if (col.T == null) continue;
+                    Vector3 c = col.T.TransformPoint(col.Offset);
+                    if (col.Capsule)
+                    {
+                        Vector3 b = col.T.TransformPoint(col.Tail), ab = b - c;
+                        float t = ab.sqrMagnitude > 1e-12f ? Mathf.Clamp01(Vector3.Dot(j.CurrentTail - c, ab) / ab.sqrMagnitude) : 0f;
+                        c = c + ab * t;
+                    }
+                    float r = col.Radius * Mathf.Abs(col.T.lossyScale.x);
+                    worst = Mathf.Max(worst, r - (j.CurrentTail - c).magnitude);
+                }
+            return worst;
+        }
+
+        /// <summary>Copies simulated tail positions from another system built for the same model (tests).</summary>
+        public void CopyTailsFrom(SpringBoneSystem other)
+        {
+            for (int i = 0; i < joints.Count && i < other.joints.Count; i++) joints[i].CurrentTail = other.joints[i].CurrentTail;
         }
 
         public void Reset()
@@ -108,6 +139,8 @@ namespace HFFVRoid
                 next = pos + (next - pos).normalized * length;
 
                 float hit = j.HitRadius * scale;
+                // A few passes: pushing out of one collider and re-applying the bone length can land in another.
+                for (int pass = 0; pass < 3; pass++)
                 for (int c = 0; c < j.Colliders.Length; c++)
                 {
                     var col = j.Colliders[c];

@@ -170,7 +170,7 @@ namespace HFFVRoid
             instance.SetActive(enabled && gameObject.activeInHierarchy);
             retargeter.Apply();
             if (Plugin.CfgSpringBones.Value && model.Joints.Count > 0)
-                springs = new SpringBoneSystem(model, root, retargeter.Scale);
+                springs = new SpringBoneSystem(model, root, retargeter.Scale, Plugin.CfgBodyColliders.Value);
             originalMeshes.Clear();
             foreach (var label in hiddenParts) HideLabel(label);
             if (hffHipsT != null) lastHipsForFall = hffHipsT.position;
@@ -447,17 +447,21 @@ namespace HFFVRoid
 
             float s = Mathf.Clamp01(Plugin.CfgAnimStrength.Value);
             float g = s * standW;
-            animWeights[(int)AnimRegion.Spine] = g * Plugin.CfgAnimSpine.Value;
-            animWeights[(int)AnimRegion.Head] = g * Plugin.CfgAnimHead.Value;
+            // Wobble off: while standing / walking the animation fully drives the body over steady, upright hips.
+            bool steady = !Plugin.CfgAnimWobble.Value;
+            float spineW = steady ? 1f : Plugin.CfgAnimSpine.Value, headW = steady ? 1f : Plugin.CfgAnimHead.Value;
+            float armW = steady ? 1f : Plugin.CfgAnimArms.Value, legW = steady ? 1f : Plugin.CfgAnimLegs.Value;
+            animWeights[(int)AnimRegion.Spine] = g * spineW;
+            animWeights[(int)AnimRegion.Head] = g * headW;
             animWeights[(int)AnimRegion.ShoulderL] = g * armFreeL;
             animWeights[(int)AnimRegion.ShoulderR] = g * armFreeR;
-            animWeights[(int)AnimRegion.ArmL] = g * Plugin.CfgAnimArms.Value * armFreeL;
-            animWeights[(int)AnimRegion.ArmR] = g * Plugin.CfgAnimArms.Value * armFreeR;
+            animWeights[(int)AnimRegion.ArmL] = g * armW * armFreeL;
+            animWeights[(int)AnimRegion.ArmR] = g * armW * armFreeR;
             animWeights[(int)AnimRegion.FingersL] = s * armFreeL;
             animWeights[(int)AnimRegion.FingersR] = s * armFreeR;
-            animWeights[(int)AnimRegion.Legs] = g * Plugin.CfgAnimLegs.Value;
+            animWeights[(int)AnimRegion.Legs] = g * legW;
             animWeights[(int)AnimRegion.Toes] = g;
-            anim.Apply(dt, walkBlend, rate, animWeights);
+            anim.Apply(dt, walkBlend, rate, animWeights, steady ? g : 0f);
         }
 
         // ------------------------------------------------------------------ fall outfit
@@ -467,7 +471,21 @@ namespace HFFVRoid
         {
             if (human == null || human.ragdoll == null) return;
             var avatar = human.ragdoll.GetComponent<VrmAvatar>();
-            if (avatar != null) avatar.LoseNextPart(human.IsLocalPlayer);
+            if (avatar != null) avatar.FellOut(human.IsLocalPlayer);
+        }
+
+        private float lastFallTime = -100f;
+
+        /// <summary>
+        /// One fall = one lost part. The game can report the same fall several times (e.g. one trigger hit per body
+        /// part), so further reports within a few seconds are ignored.
+        /// </summary>
+        private void FellOut(bool announce)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (now - lastFallTime < 4f) return;
+            lastFallTime = now;
+            LoseNextPart(announce);
         }
 
         /// <summary>Hides the next allowed outfit part. Returns false if there is nothing left to hide.</summary>
@@ -557,7 +575,7 @@ namespace HFFVRoid
             if (Time.realtimeSinceStartup - lastSceneLoad < 5f) return;
             var g = Game.instance;
             if (g == null || g.passedLevel || g.state != GameState.PlayingLevel) return;
-            if ((p - last).magnitude > 8f && p.y > last.y) LoseNextPart(human.IsLocalPlayer);
+            if ((p - last).magnitude > 8f && p.y > last.y) FellOut(human.IsLocalPlayer);
         }
 
         private void Awake() { active.Add(this); }
